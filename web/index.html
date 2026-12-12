@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Dove arrivo</title>
+<meta name="theme-color" content="#0b5d4b">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--g:#0b5d4b;--a:#ff5a36;--ink:#16201d;--bg:#fff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;font:16px/1.4 system-ui,-apple-system,Roboto,sans-serif;color:var(--ink)}
+#map{position:fixed;inset:0}
+#panel{position:fixed;left:0;right:0;bottom:0;z-index:1000;background:var(--bg);border-radius:16px 16px 0 0;box-shadow:0 -4px 20px #0003;padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
+.row{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
+button,input,select{font:inherit;font-size:16px}
+.chip{flex:none;min-height:40px;padding:0 14px;border-radius:20px;border:1px solid #cfd8d5;background:#fff;color:var(--ink)}
+.chip.on{background:var(--g);border-color:var(--g);color:#fff}
+#custom{display:flex;gap:8px;margin-top:4px}
+#custom input{width:90px;min-height:40px;border:1px solid #cfd8d5;border-radius:8px;padding:0 10px}
+#custom select{min-height:40px;border:1px solid #cfd8d5;border-radius:8px;padding:0 8px;background:#fff}
+#me{margin-left:auto;min-height:40px;padding:0 14px;border:0;border-radius:8px;background:var(--a);color:#fff;font-weight:600}
+#msg{font-size:14px;color:#4a5a55;margin-top:6px;min-height:20px}
+#msg b{color:var(--ink)}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <div class="row" id="modes"></div>
+  <div class="row" id="times"></div>
+  <div id="custom">
+    <input id="num" type="number" min="1" value="1" aria-label="Quantità">
+    <select id="unit" aria-label="Unità"><option value="1">secondi</option><option value="60">minuti</option><option value="3600" selected>ore</option><option value="86400">giorni</option><option value="604800">settimane</option><option value="2592000">mesi</option><option value="31536000">anni</option></select>
+    <button id="me">Dove sono</button>
+  </div>
+  <div id="msg">Tocca un punto sulla mappa.</div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+// velocità medie per le stime lunghe (km/h) e servizio stradale usato per i tempi brevi
+const MODES=[
+ {id:'piedi',label:'A piedi',kmh:5,costing:'pedestrian'},
+ {id:'bici',label:'Bici',kmh:15,costing:'bicycle'},
+ {id:'auto',label:'Auto',kmh:70,costing:'auto'},
+ {id:'treno',label:'Treno',kmh:120},
+ {id:'barca',label:'Barca',kmh:25},
+ {id:'aereo',label:'Aereo',kmh:800}
+];
+const TIMES=[[30,'30 s'],[60,'1 min'],[600,'10 min'],[1800,'30 min'],[3600,'1 h'],[7200,'2 h'],[21600,'6 h'],[86400,'24 h'],[172800,'48 h'],[604800,'1 sett.'],[2592000,'1 mese'],[31536000,'1 anno']];
+const ROUTE_MAX=7200; // oltre le 2 ore il servizio gratuito non calcola: si passa alla stima
+const $=id=>document.getElementById(id);
+let mode=MODES[2],secs=3600,point=null,layer=null,marker=null,req=0;
+
+const map=L.map('map',{zoomControl:false}).setView([44.494,11.343],9);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+
+function chips(el,items,isOn,pick){
+  el.innerHTML=items.map((it,i)=>`<button class="chip${isOn(it)?' on':''}" data-i="${i}">${it.label||it[1]}</button>`).join('');
+  el.onclick=e=>{const b=e.target.closest('button');if(b){pick(items[+b.dataset.i]);draw()}};
+}
+function draw(){
+  chips($('modes'),MODES,m=>m===mode,m=>{mode=m;go()});
+  chips($('times'),TIMES,t=>t[0]===secs,t=>{secs=t[0];syncCustom();go()});
+}
+function syncCustom(){const u=[31536000,2592000,604800,86400,3600,60,1].find(u=>secs%u===0&&secs>=u)||1;$('unit').value=u;$('num').value=secs/u}
+$('num').oninput=$('unit').onchange=()=>{const n=+$('num').value;if(n>0){secs=Math.round(n*+$('unit').value);draw();go()}};
+
+map.on('click',e=>{point=e.latlng;go()});
+$('me').onclick=()=>{
+  if(!navigator.geolocation){msg('Posizione non disponibile su questo dispositivo.');return}
+  msg('Cerco la tua posizione…');
+  navigator.geolocation.getCurrentPosition(p=>{point=L.latLng(p.coords.latitude,p.coords.longitude);go()},()=>msg('Non riesco a leggere la posizione: controlla i permessi.'),{enableHighAccuracy:true,timeout:15000});
+};
+const msg=h=>$('msg').innerHTML=h;
+function fmt(s){const u=[[31536000,'anno','anni'],[2592000,'mese','mesi'],[604800,'settimana','settimane'],[86400,'giorno','giorni'],[3600,'ora','ore'],[60,'minuto','minuti'],[1,'secondo','secondi']].find(u=>s>=u[0]);const n=+(s/u[0]).toFixed(1);return String(n).replace('.',',')+' '+(n===1?u[1]:u[2])}
+const km=d=>d>=100?Math.round(d).toLocaleString('it-IT'):d.toFixed(d<1?2:1).replace('.',',');
+
+function show(geo,style){
+  if(layer)map.removeLayer(layer);
+  layer=L.geoJSON(geo,{style:{color:'#0b5d4b',weight:2,fillColor:'#ff5a36',fillOpacity:.25,...style}}).addTo(map);
+  map.fitBounds(layer.getBounds(),{paddingTopLeft:[20,20],paddingBottomRight:[20,$('panel').offsetHeight+20],maxZoom:16});
+}
+async function go(){
+  if(!point)return;
+  if(marker)map.removeLayer(marker);marker=L.circleMarker(point,{radius:7,color:'#fff',weight:2,fillColor:'#ff5a36',fillOpacity:1}).addTo(map);
+  const my=++req;
+  if(mode.costing&&secs<=ROUTE_MAX&&secs>=60){
+    msg('Calcolo le strade…');
+    try{
+      const q={locations:[{lat:point.lat,lon:point.lng}],costing:mode.costing,contours:[{time:secs/60}],polygons:true,denoise:0.3,generalize:20};
+      const r=await fetch('https://valhalla1.openstreetmap.de/isochrone?json='+encodeURIComponent(JSON.stringify(q)));
+      if(!r.ok)throw new Error(r.status);
+      const g=await r.json();if(my!==req)return;
+      show(g);
+      msg(`<b>${mode.label}, ${fmt(secs)}</b>: zona raggiungibile seguendo le strade vere.`);return;
+    }catch(e){if(my!==req)return;msg('Servizio strade non raggiungibile, uso la stima in linea d\'aria.')}
+  }
+  // stima: cerchio geodetico con la velocità media del mezzo
+  const d=mode.kmh*secs/3600;
+  if(d>=20000){show(world(),{});msg(`<b>${mode.label}, ${fmt(secs)}</b>: arrivi praticamente ovunque (${km(d)} km).`);return}
+  show(circle(point,d),{dashArray:'6 6'});
+  const why=mode.costing&&secs>ROUTE_MAX?' Oltre le 2 ore è una stima senza soste.':(mode.costing&&secs<60?' Sotto il minuto è una stima.':'');
+  msg(`<b>${mode.label}, ${fmt(secs)}</b>: circa ${km(d)} km in linea d'aria a ${mode.kmh} km/h di media.${why}`);
+}
+function circle(c,dkm){
+  const R=6371,la=c.lat*Math.PI/180,lo=c.lng*Math.PI/180,a=dkm/R,pts=[];
+  for(let i=0;i<=180;i++){const b=i/180*2*Math.PI;
+    const la2=Math.asin(Math.sin(la)*Math.cos(a)+Math.cos(la)*Math.sin(a)*Math.cos(b));
+    let lo2=lo+Math.atan2(Math.sin(b)*Math.sin(a)*Math.cos(la),Math.cos(a)-Math.sin(la)*Math.sin(la2));
+    pts.push([lo2*180/Math.PI,la2*180/Math.PI])}
+  // ricuce il cerchio quando attraversa la linea del cambio data
+  for(let i=1;i<pts.length;i++){while(pts[i][0]-pts[i-1][0]>180)pts[i][0]-=360;while(pts[i][0]-pts[i-1][0]<-180)pts[i][0]+=360}
+  return {type:'Polygon',coordinates:[pts]};
+}
+const world=()=>({type:'Polygon',coordinates:[[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]]});
+draw();syncCustom();
+}
+</script>
+</body>
+</html>
