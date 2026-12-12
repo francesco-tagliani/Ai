@@ -9,66 +9,98 @@
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
-:root{--g:#0b5d4b;--a:#ff5a36;--ink:#16201d;--bg:#fff}
+:root{--g:#0b5d4b;--a:#ff5a36;--ink:#16201d;--bg:#fff;--line:#cfd8d5}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;font:16px/1.4 system-ui,-apple-system,Roboto,sans-serif;color:var(--ink)}
 #map{position:fixed;inset:0}
+#top{position:fixed;z-index:1001;left:10px;right:60px;top:calc(10px + env(safe-area-inset-top))}
+#q{width:100%;min-height:46px;border:0;border-radius:23px;padding:0 18px;box-shadow:0 2px 10px #0003;font-size:16px}
+#res{list-style:none;margin:6px 0 0;padding:0;background:#fff;border-radius:12px;box-shadow:0 2px 10px #0003;overflow:hidden}
+#res li{padding:12px 16px;border-bottom:1px solid #eee;font-size:15px}
+#res li:last-child{border:0}
+.leaflet-top.leaflet-right{top:calc(env(safe-area-inset-top))}
 #panel{position:fixed;left:0;right:0;bottom:0;z-index:1000;background:var(--bg);border-radius:16px 16px 0 0;box-shadow:0 -4px 20px #0003;padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
 .row{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
-button,input,select{font:inherit;font-size:16px}
-.chip{flex:none;min-height:40px;padding:0 14px;border-radius:20px;border:1px solid #cfd8d5;background:#fff;color:var(--ink)}
+button,input,select{font:inherit;font-size:16px;color:var(--ink)}
+.chip{flex:none;min-height:40px;padding:0 14px;border-radius:20px;border:1px solid var(--line);background:#fff}
 .chip.on{background:var(--g);border-color:var(--g);color:#fff}
-#custom{display:flex;gap:8px;margin-top:4px}
-#custom input{width:90px;min-height:40px;border:1px solid #cfd8d5;border-radius:8px;padding:0 10px}
-#custom select{min-height:40px;border:1px solid #cfd8d5;border-radius:8px;padding:0 8px;background:#fff}
+.f{display:flex;gap:8px;margin-top:4px;flex-wrap:wrap;align-items:center}
+.f input,.f select{min-height:40px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:#fff}
+#num{width:80px}
 #me{margin-left:auto;min-height:40px;padding:0 14px;border:0;border-radius:8px;background:var(--a);color:#fff;font-weight:600}
+#tr{display:none}#tr.on{display:flex}
+#tr label{font-size:14px;color:#4a5a55}
 #msg{font-size:14px;color:#4a5a55;margin-top:6px;min-height:20px}
 #msg b{color:var(--ink)}
 </style>
 </head>
 <body>
 <div id="map"></div>
+<div id="top">
+  <input id="q" type="search" placeholder="Cerca un paese, una via…" autocomplete="off" aria-label="Cerca luogo">
+  <ul id="res" hidden></ul>
+</div>
 <div id="panel">
   <div class="row" id="modes"></div>
   <div class="row" id="times"></div>
-  <div id="custom">
+  <div class="f">
     <input id="num" type="number" min="1" value="1" aria-label="Quantità">
     <select id="unit" aria-label="Unità"><option value="1">secondi</option><option value="60">minuti</option><option value="3600" selected>ore</option><option value="86400">giorni</option><option value="604800">settimane</option><option value="2592000">mesi</option><option value="31536000">anni</option></select>
     <button id="me">Dove sono</button>
   </div>
-  <div id="msg">Tocca un punto sulla mappa.</div>
+  <div class="f" id="tr">
+    <label for="acc">Fino alla stazione</label>
+    <select id="acc"><option value="WALK">a piedi</option><option value="CAR_PARKING">in auto</option><option value="BIKE">in bici</option></select>
+    <label for="dep">Partenza</label>
+    <input id="dep" type="datetime-local">
+  </div>
+  <div id="msg">Tocca un punto sulla mappa o cerca un luogo.</div>
 </div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 {
-// velocità medie per le stime lunghe (km/h) e servizio stradale usato per i tempi brevi
+// kmh = velocità media per le stime in linea d'aria
 const MODES=[
  {id:'piedi',label:'A piedi',kmh:5,costing:'pedestrian'},
  {id:'bici',label:'Bici',kmh:15,costing:'bicycle'},
  {id:'auto',label:'Auto',kmh:70,costing:'auto'},
- {id:'treno',label:'Treno',kmh:120},
- {id:'barca',label:'Barca',kmh:25},
- {id:'aereo',label:'Aereo',kmh:800}
+ {id:'treno',label:'Treno',kmh:120,transit:['RAIL']},
+ {id:'mezzi',label:'Treno e bus',kmh:60,transit:['TRANSIT']},
+ {id:'aereo',label:'Aereo',kmh:800,plane:true},
+ {id:'barca',label:'Barca',kmh:25}
 ];
-const TIMES=[[30,'30 s'],[60,'1 min'],[600,'10 min'],[1800,'30 min'],[3600,'1 h'],[7200,'2 h'],[21600,'6 h'],[86400,'24 h'],[172800,'48 h'],[604800,'1 sett.'],[2592000,'1 mese'],[31536000,'1 anno']];
-const ROUTE_MAX=7200; // oltre le 2 ore il servizio gratuito non calcola: si passa alla stima
+const TIMES=[[30,'30 s'],[60,'1 min'],[600,'10 min'],[1800,'30 min'],[3600,'1 h'],[5400,'1 h 30'],[7200,'2 h'],[21600,'6 h'],[86400,'24 h'],[172800,'48 h'],[604800,'1 sett.'],[2592000,'1 mese'],[31536000,'1 anno']];
+const ROUTE_MAX=7200;   // limite del servizio strade gratuito
+const FILL={color:'#0b5d4b',weight:2,fillColor:'#ff5a36',fillOpacity:.25};
 const $=id=>document.getElementById(id);
-let mode=MODES[2],secs=3600,point=null,layer=null,marker=null,req=0;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let mode=MODES[2],secs=3600,point=null,req=0;
 
-const map=L.map('map',{zoomControl:false}).setView([44.494,11.343],9);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+// ---------- mappe ----------
+const base={
+ 'Stradale':L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}),
+ 'Montagne':L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,attribution:'© OpenStreetMap, SRTM, © OpenTopoMap (CC-BY-SA)'}),
+ 'Satellite':L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Immagini © Esri'})
+};
+const map=L.map('map',{zoomControl:false,layers:[base.Stradale]}).setView([44.494,11.343],9);
+L.control.layers(base,null,{position:'topright'}).addTo(map);
+const area=L.featureGroup().addTo(map),pins=L.layerGroup().addTo(map);
+let marker=null;
 
+// ---------- controlli ----------
 function chips(el,items,isOn,pick){
   el.innerHTML=items.map((it,i)=>`<button class="chip${isOn(it)?' on':''}" data-i="${i}">${it.label||it[1]}</button>`).join('');
-  el.onclick=e=>{const b=e.target.closest('button');if(b){pick(items[+b.dataset.i]);draw()}};
+  el.onclick=e=>{const b=e.target.closest('button');if(b){pick(items[+b.dataset.i]);draw();go()}};
 }
 function draw(){
-  chips($('modes'),MODES,m=>m===mode,m=>{mode=m;go()});
-  chips($('times'),TIMES,t=>t[0]===secs,t=>{secs=t[0];syncCustom();go()});
+  chips($('modes'),MODES,m=>m===mode,m=>mode=m);
+  chips($('times'),TIMES,t=>t[0]===secs,t=>{secs=t[0];syncCustom()});
+  $('tr').classList.toggle('on',!!mode.transit);
 }
 function syncCustom(){const u=[31536000,2592000,604800,86400,3600,60,1].find(u=>secs%u===0&&secs>=u)||1;$('unit').value=u;$('num').value=secs/u}
 $('num').oninput=$('unit').onchange=()=>{const n=+$('num').value;if(n>0){secs=Math.round(n*+$('unit').value);draw();go()}};
-
+$('acc').onchange=$('dep').onchange=()=>go();
+{const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());$('dep').value=d.toISOString().slice(0,16)}
 map.on('click',e=>{point=e.latlng;go()});
 $('me').onclick=()=>{
   if(!navigator.geolocation){msg('Posizione non disponibile su questo dispositivo.');return}
@@ -76,47 +108,142 @@ $('me').onclick=()=>{
   navigator.geolocation.getCurrentPosition(p=>{point=L.latLng(p.coords.latitude,p.coords.longitude);go()},()=>msg('Non riesco a leggere la posizione: controlla i permessi.'),{enableHighAccuracy:true,timeout:15000});
 };
 const msg=h=>$('msg').innerHTML=h;
+
+// ---------- ricerca luogo (Nominatim, gratuito) ----------
+let st=null,found=[];
+$('q').oninput=()=>{clearTimeout(st);const q=$('q').value.trim();if(q.length<3){$('res').hidden=true;return}st=setTimeout(()=>search(q),600)};
+$('q').onkeydown=e=>{if(e.key==='Enter'){clearTimeout(st);search($('q').value.trim(),true)}};
+async function search(q,first){
+  try{
+    const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=6&accept-language=it&q='+encodeURIComponent(q));
+    found=await r.json();
+    if(first&&found[0])return pick(0);
+    $('res').innerHTML=found.map((f,i)=>`<li data-i="${i}">${esc(f.display_name)}</li>`).join('')||'<li>Nessun risultato</li>';
+    $('res').hidden=false;
+  }catch(e){$('res').innerHTML='<li>Ricerca non disponibile</li>';$('res').hidden=false}
+}
+$('res').onclick=e=>{const li=e.target.closest('li[data-i]');if(li)pick(+li.dataset.i)};
+function pick(i){const f=found[i];$('res').hidden=true;$('q').value=f.display_name.split(',').slice(0,3).join(',');$('q').blur();point=L.latLng(+f.lat,+f.lon);go()}
+
+// ---------- utilità ----------
 function fmt(s){const u=[[31536000,'anno','anni'],[2592000,'mese','mesi'],[604800,'settimana','settimane'],[86400,'giorno','giorni'],[3600,'ora','ore'],[60,'minuto','minuti'],[1,'secondo','secondi']].find(u=>s>=u[0]);const n=+(s/u[0]).toFixed(1);return String(n).replace('.',',')+' '+(n===1?u[1]:u[2])}
 const km=d=>d>=100?Math.round(d).toLocaleString('it-IT'):d.toFixed(d<1?2:1).replace('.',',');
-
-function show(geo,style){
-  if(layer)map.removeLayer(layer);
-  layer=L.geoJSON(geo,{style:{color:'#0b5d4b',weight:2,fillColor:'#ff5a36',fillOpacity:.25,...style}}).addTo(map);
-  map.fitBounds(layer.getBounds(),{paddingTopLeft:[20,20],paddingBottomRight:[20,$('panel').offsetHeight+20],maxZoom:16});
-}
-async function go(){
-  if(!point)return;
-  if(marker)map.removeLayer(marker);marker=L.circleMarker(point,{radius:7,color:'#fff',weight:2,fillColor:'#ff5a36',fillOpacity:1}).addTo(map);
-  const my=++req;
-  if(mode.costing&&secs<=ROUTE_MAX&&secs>=60){
-    msg('Calcolo le strade…');
-    try{
-      const q={locations:[{lat:point.lat,lon:point.lng}],costing:mode.costing,contours:[{time:secs/60}],polygons:true,denoise:0.3,generalize:20};
-      const r=await fetch('https://valhalla1.openstreetmap.de/isochrone?json='+encodeURIComponent(JSON.stringify(q)));
-      if(!r.ok)throw new Error(r.status);
-      const g=await r.json();if(my!==req)return;
-      show(g);
-      msg(`<b>${mode.label}, ${fmt(secs)}</b>: zona raggiungibile seguendo le strade vere.`);return;
-    }catch(e){if(my!==req)return;msg('Servizio strade non raggiungibile, uso la stima in linea d\'aria.')}
-  }
-  // stima: cerchio geodetico con la velocità media del mezzo
-  const d=mode.kmh*secs/3600;
-  if(d>=20000){show(world(),{});msg(`<b>${mode.label}, ${fmt(secs)}</b>: arrivi praticamente ovunque (${km(d)} km).`);return}
-  show(circle(point,d),{dashArray:'6 6'});
-  const why=mode.costing&&secs>ROUTE_MAX?' Oltre le 2 ore è una stima senza soste.':(mode.costing&&secs<60?' Sotto il minuto è una stima.':'');
-  msg(`<b>${mode.label}, ${fmt(secs)}</b>: circa ${km(d)} km in linea d'aria a ${mode.kmh} km/h di media.${why}`);
-}
+const hm=m=>m<60?Math.round(m)+' min':Math.floor(m/60)+' h '+String(Math.round(m%60)).padStart(2,'0');
+function dist(a,b){const R=6371,r=Math.PI/180,x=Math.sin((b.lat-a.lat)*r/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin((b.lng-a.lng)*r/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
 function circle(c,dkm){
-  const R=6371,la=c.lat*Math.PI/180,lo=c.lng*Math.PI/180,a=dkm/R,pts=[];
-  for(let i=0;i<=180;i++){const b=i/180*2*Math.PI;
+  const R=6371,la=c.lat*Math.PI/180,lo=c.lng*Math.PI/180,a=Math.min(dkm,19900)/R,pts=[];
+  for(let i=0;i<=120;i++){const b=i/120*2*Math.PI;
     const la2=Math.asin(Math.sin(la)*Math.cos(a)+Math.cos(la)*Math.sin(a)*Math.cos(b));
-    let lo2=lo+Math.atan2(Math.sin(b)*Math.sin(a)*Math.cos(la),Math.cos(a)-Math.sin(la)*Math.sin(la2));
+    const lo2=lo+Math.atan2(Math.sin(b)*Math.sin(a)*Math.cos(la),Math.cos(a)-Math.sin(la)*Math.sin(la2));
     pts.push([lo2*180/Math.PI,la2*180/Math.PI])}
-  // ricuce il cerchio quando attraversa la linea del cambio data
   for(let i=1;i<pts.length;i++){while(pts[i][0]-pts[i-1][0]>180)pts[i][0]-=360;while(pts[i][0]-pts[i-1][0]<-180)pts[i][0]+=360}
   return {type:'Polygon',coordinates:[pts]};
 }
-const world=()=>({type:'Polygon',coordinates:[[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]]});
+function addArea(geo,style){L.geoJSON(geo,{style:{...FILL,...style}}).addTo(area)}
+function fit(){if(area.getLayers().length)map.fitBounds(area.getBounds(),{paddingTopLeft:[20,70],paddingBottomRight:[20,$('panel').offsetHeight+20],maxZoom:15})}
+function pin(ll,text,color){L.circleMarker(ll,{radius:5,color:'#fff',weight:1.5,fillColor:color||'#0b5d4b',fillOpacity:1}).bindTooltip(text).addTo(pins)}
+
+// zona stradale vera (Valhalla) per tempi da 1 minuto a 2 ore
+async function roadArea(c,costing,sec){
+  const q={locations:[{lat:c.lat,lon:c.lng}],costing,contours:[{time:sec/60}],polygons:true,denoise:0.3,generalize:20};
+  const r=await fetch('https://valhalla1.openstreetmap.de/isochrone?json='+encodeURIComponent(JSON.stringify(q)));
+  if(!r.ok)throw new Error(r.status);return r.json();
+}
+
+// ---------- calcolo ----------
+async function go(){
+  if(!point)return;
+  if(marker)map.removeLayer(marker);
+  marker=L.circleMarker(point,{radius:8,color:'#fff',weight:2,fillColor:'#ff5a36',fillOpacity:1}).addTo(map);
+  area.clearLayers();pins.clearLayers();
+  const my=++req;
+  try{
+    if(mode.transit)await transit(my);
+    else if(mode.plane)await plane(my);
+    else await street(my);
+  }catch(e){if(my===req)msg(e.message==='Failed to fetch'?'Servizio non raggiungibile: controlla la connessione e riprova.':'Errore: '+esc(e.message))}
+  if(my===req)fit();
+}
+
+async function street(my){
+  if(mode.costing&&secs<=ROUTE_MAX&&secs>=60){
+    msg('Calcolo le strade…');
+    try{const g=await roadArea(point,mode.costing,secs);if(my!==req)return;addArea(g);
+      msg(`<b>${mode.label}, ${fmt(secs)}</b>: zona raggiungibile seguendo le strade vere.`);return}
+    catch(e){if(my!==req)return}
+  }
+  const d=mode.kmh*secs/3600;
+  addArea(circle(point,d),{dashArray:'6 6'});
+  const why=mode.costing&&secs>ROUTE_MAX?' Oltre le 2 ore è una stima senza soste.':'';
+  msg(`<b>${mode.label}, ${fmt(secs)}</b>: circa ${km(d)} km in linea d'aria a ${mode.kmh} km/h di media.${why}`);
+}
+
+// Treno: orari veri da Transitous (gratuito). Tempo per arrivare in stazione + treno + resto del tempo a piedi dalla stazione d'arrivo.
+async function transit(my){
+  const T=secs/60;
+  if(T<5){msg('Per il treno servono almeno 5 minuti.');return}
+  msg('Cerco treni e coincidenze…');
+  const acc=$('acc').value,dep=new Date($('dep').value||Date.now());
+  const ask=async max=>{
+    const p=new URLSearchParams({one:point.lat.toFixed(6)+','+point.lng.toFixed(6),maxTravelTime:String(Math.round(max)),time:dep.toISOString(),
+      transitModes:mode.transit.join(','),preTransitModes:acc,maxPreTransitTime:String(Math.min(Math.round(max*60),acc==='WALK'?3600:5400))});
+    const r=await fetch('https://api.transitous.org/api/v6/one-to-all?'+p);
+    if(!r.ok)throw new Error('orari '+r.status);return r.json();
+  };
+  let data,used=T,capped=false;
+  try{data=await ask(T)}catch(e){if(T<=90)throw e;data=await ask(90);used=90;capped=true}
+  if(my!==req)return;
+  let all=(data.all||[]).filter(x=>x.place&&x.k>0);
+  if(all.length&&Math.max(...all.map(x=>x.duration))>used*1.5)all.forEach(x=>x.duration/=60); // durata in secondi
+  // zona di partenza senza treno
+  const accMode=acc==='WALK'?MODES[0]:acc==='BIKE'?MODES[1]:MODES[2];
+  if(secs<=ROUTE_MAX){try{addArea(await roadArea(point,accMode.costing,secs),{fillColor:'#0b5d4b'})}catch(e){addArea(circle(point,accMode.kmh*secs/3600),{fillColor:'#0b5d4b'})}}
+  else addArea(circle(point,accMode.kmh*secs/3600),{fillColor:'#0b5d4b',dashArray:'6 6'});
+  if(my!==req)return;
+  // dalle stazioni raggiunte: tempo rimasto a piedi (5 km/h)
+  const seen=new Set();let n=0;
+  all.sort((a,b)=>a.duration-b.duration);
+  for(const x of all){
+    const key=x.place.name+'|'+x.place.lat.toFixed(3);if(seen.has(key))continue;seen.add(key);
+    const left=T-x.duration;if(left<0)continue;
+    const ll=L.latLng(x.place.lat,x.place.lon);
+    if(n<400&&left>1)L.circle(ll,{radius:Math.min(left,capped?left:left)/60*5000,stroke:false,fillColor:'#ff5a36',fillOpacity:.3}).addTo(area);
+    pin(ll,`${esc(x.place.name)} · ${hm(x.duration)} · ${x.k-1} cambi`);n++;
+  }
+  if(!n){msg(`<b>${mode.label}, ${fmt(secs)}</b>: nessun treno utile a quell'ora. Prova a cambiare l'orario di partenza.`);return}
+  msg(`<b>${mode.label}, ${fmt(secs)}</b>: ${n} fermate raggiungibili con gli orari veri (tocca i puntini). Verde: senza treno. Arancio: a piedi dalla fermata.`+(capped?' Il servizio orari calcola al massimo 1 h 30: oltre non è incluso.':''));
+}
+
+// Aereo: aeroporti e voli diretti da OpenFlights (dati del 2014), con tempi di imbarco
+let voli=null;
+async function plane(my){
+  const T=secs/60;
+  if(!voli){msg('Carico aeroporti e rotte…');voli=await (await fetch('voli.json')).json()}
+  if(my!==req)return;
+  const A=voli.a.map(a=>({c:a[0],n:a[1],ll:L.latLng(a[2],a[3])})),R=voli.r;
+  const CAR=60,CHECKIN=120,EXIT=30,CHANGE=90;
+  const road=(a,b)=>dist(a,b)*1.3/CAR*60;             // minuti in auto stimati
+  const fly=(a,b)=>dist(a,b)/800*60+30;               // minuti di volo + decollo/atterraggio
+  // tempo minimo all'arrivo (a terra, uscito) in ogni aeroporto: Dijkstra con al massimo 2 voli
+  const best=new Array(A.length).fill(Infinity),hops=new Array(A.length).fill(0),from=new Array(A.length).fill(-1);
+  const start=[];A.forEach((a,i)=>{const t=road(point,a.ll);if(t+CHECKIN+60<T&&t<240)start.push([i,t])});
+  let frontier=start.map(([i,t])=>[i,t+CHECKIN,-1]);
+  for(let h=1;h<=2;h++){
+    const next=[];
+    for(const [i,t] of frontier)for(const j of R[i]){const arr=t+fly(A[i].ll,A[j].ll)+EXIT;if(arr<T&&arr<best[j]){best[j]=arr;hops[j]=h;from[j]=i;next.push([j,arr-EXIT+CHANGE])}}
+    frontier=next;
+  }
+  addArea(circle(point,CAR*secs/3600/1.3),{fillColor:'#0b5d4b',dashArray:'6 6'});
+  const reached=A.map((a,i)=>({a,t:best[i],h:hops[i]})).filter(x=>x.t<T).sort((x,y)=>x.t-y.t);
+  start.forEach(([i])=>pin(A[i].ll,`${esc(A[i].c)} ${esc(A[i].n)} · partenza`,'#0b5d4b'));
+  reached.slice(0,500).forEach(x=>{
+    const left=T-x.t;L.circle(x.a.ll,{radius:Math.min(left/60*CAR/1.3,3000)*1000,stroke:false,fillColor:'#ff5a36',fillOpacity:.22}).addTo(area);
+    pin(x.a.ll,`${esc(x.a.c)} ${esc(x.a.n)} · ${hm(x.t)} · ${x.h===1?'diretto':'1 scalo'}`);
+  });
+  if(!start.length){msg(`<b>Aereo, ${fmt(secs)}</b>: non basta il tempo per arrivare in aeroporto e imbarcarti.`);return}
+  msg(`<b>Aereo, ${fmt(secs)}</b>: ${reached.length} aeroporti raggiungibili (max 1 scalo). Conta auto fino all'aeroporto, 2 h per l'imbarco, il volo e 30 min per uscire. Rotte OpenFlights del 2014: alcune potrebbero non esistere più, e gli orari veri dei voli non sono inclusi.`);
+}
+
 draw();syncCustom();
 }
 </script>
