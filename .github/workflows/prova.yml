@@ -1,0 +1,18 @@
+name: Prova app
+on:
+  push:
+    paths: ['web/**', 'test/**', '.github/workflows/prova.yml']
+  workflow_dispatch:
+jobs:
+  prova:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm i playwright@1.49.1 && npx playwright install --with-deps chromium
+      - run: (cd web && python3 -m http.server 8000 &) && sleep 2 && node test/prova.js | tee risultato.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: prova, path: |
+            *.png
+            risultato.txt }
