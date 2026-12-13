@@ -1,7 +1,18 @@
 // Prova l'app contro i servizi veri: stampa i risultati e salva gli screenshot.
 const { chromium } = require('playwright');
 const out = s => console.log(s);
+async function treni(nome, one, t, modes) {
+  const u = 'https://api.transitous.org/api/v6/one-to-all?' + new URLSearchParams({ one, maxTravelTime: '60', time: t.toISOString(), transitModes: modes, preTransitModes: 'WALK', maxPreTransitTime: '900' });
+  const j = await (await fetch(u, { headers: { 'User-Agent': 'dove-arrivo/1.0 (github.com/francesco-tagliani/ai)' } })).json();
+  const tr = (j.all || []).filter(x => x.k > 0);
+  out(nome + ' [' + modes + ']: ' + (j.all || []).length + ' fermate, ' + tr.length + ' con mezzi. Esempi: ' + tr.slice(0, 6).map(x => x.place.name + ' ' + x.duration + 'min k' + x.k + ' ' + (x.place.modes || []).join('/')).join(' | '));
+}
 async function api() {
+  { const t = new Date(); t.setUTCHours(9, 0, 0, 0); while ([0, 6].includes(t.getUTCDay())) t.setUTCDate(t.getUTCDate() + 1);
+    await treni('Bologna Centrale', '44.5056,11.3430', t, 'RAIL');
+    await treni('Bologna Centrale', '44.5056,11.3430', t, 'TRANSIT');
+    await treni('Casalecchio Garibaldi', '44.4752,11.2780', t, 'TRANSIT');
+    await treni('Casalecchio Garibaldi', '44.4752,11.2780', t, 'RAIL'); }
   const t = new Date(); t.setUTCHours(9, 0, 0, 0); // un giorno feriale alle 10 italiane
   while ([0, 6].includes(t.getUTCDay())) t.setUTCDate(t.getUTCDate() + 1);
   const u = 'https://api.transitous.org/api/v6/one-to-all?' + new URLSearchParams({ one: '44.4760,11.2756', maxTravelTime: '60', time: t.toISOString(),
@@ -30,4 +41,4 @@ async function ui() {
   await step('satellite', async () => { await p.click('#lay'); });
   await b.close();
 }
-(async () => { await api().catch(e => out('API errore ' + e.message)); await ui(); })();
+(async () => { await api().catch(e => out('API errore ' + e.message)); })();
