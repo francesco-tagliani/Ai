@@ -13,12 +13,11 @@
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;font:16px/1.4 system-ui,-apple-system,Roboto,sans-serif;color:var(--ink)}
 #map{position:fixed;inset:0}
-#top{position:fixed;z-index:1001;left:10px;right:60px;top:calc(10px + env(safe-area-inset-top))}
+#top{position:fixed;z-index:1001;left:10px;right:10px;top:calc(10px + env(safe-area-inset-top))}
 #q{width:100%;min-height:46px;border:0;border-radius:23px;padding:0 18px;box-shadow:0 2px 10px #0003;font-size:16px}
 #res{list-style:none;margin:6px 0 0;padding:0;background:#fff;border-radius:12px;box-shadow:0 2px 10px #0003;overflow:hidden}
 #res li{padding:12px 16px;border-bottom:1px solid #eee;font-size:15px}
 #res li:last-child{border:0}
-.leaflet-top.leaflet-right{top:calc(env(safe-area-inset-top))}
 #panel{position:fixed;left:0;right:0;bottom:0;z-index:1000;background:var(--bg);border-radius:16px 16px 0 0;box-shadow:0 -4px 20px #0003;padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
 .row{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
 button,input,select{font:inherit;font-size:16px;color:var(--ink)}
@@ -39,6 +38,7 @@ button,input,select{font:inherit;font-size:16px;color:var(--ink)}
 <div id="top">
   <input id="q" type="search" placeholder="Cerca un paese, una via…" autocomplete="off" aria-label="Cerca luogo">
   <ul id="res" hidden></ul>
+  <button id="lay" class="chip" style="margin-top:8px;box-shadow:0 2px 10px #0003">Mappa: Stradale</button>
 </div>
 <div id="panel">
   <div class="row" id="modes"></div>
@@ -83,7 +83,8 @@ const base={
  'Satellite':L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Immagini © Esri'})
 };
 const map=L.map('map',{zoomControl:false,layers:[base.Stradale]}).setView([44.494,11.343],9);
-L.control.layers(base,null,{position:'topright'}).addTo(map);
+let cur='Stradale';
+$('lay').onclick=()=>{const k=Object.keys(base),n=k[(k.indexOf(cur)+1)%k.length];map.removeLayer(base[cur]);base[n].addTo(map);cur=n;$('lay').textContent='Mappa: '+n};
 const area=L.featureGroup().addTo(map),pins=L.layerGroup().addTo(map);
 let marker=null;
 
@@ -142,7 +143,7 @@ function circle(c,dkm){
   return {type:'Polygon',coordinates:[pts]};
 }
 function addArea(geo,style){L.geoJSON(geo,{style:{...FILL,...style}}).addTo(area)}
-function fit(){if(area.getLayers().length)map.fitBounds(area.getBounds(),{paddingTopLeft:[20,70],paddingBottomRight:[20,$('panel').offsetHeight+20],maxZoom:15})}
+function fit(){if(area.getLayers().length)map.fitBounds(area.getBounds(),{paddingTopLeft:[20,120],paddingBottomRight:[20,$('panel').offsetHeight+20],maxZoom:15})}
 function pin(ll,text,color){L.circleMarker(ll,{radius:5,color:'#fff',weight:1.5,fillColor:color||'#0b5d4b',fillOpacity:1}).bindTooltip(text).addTo(pins)}
 
 // zona stradale vera (Valhalla) per tempi da 1 minuto a 2 ore
