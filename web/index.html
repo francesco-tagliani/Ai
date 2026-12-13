@@ -64,7 +64,7 @@ const MODES=[
  {id:'piedi',label:'A piedi',kmh:5,costing:'pedestrian'},
  {id:'bici',label:'Bici',kmh:15,costing:'bicycle'},
  {id:'auto',label:'Auto',kmh:70,costing:'auto'},
- {id:'treno',label:'Treno',kmh:120,transit:['RAIL']},
+ {id:'treno',label:'Treno',kmh:120,transit:['RAIL','SUBURBAN','REGIONAL_RAIL','REGIONAL_FAST_RAIL','LONG_DISTANCE','HIGHSPEED_RAIL','NIGHT_RAIL','METRO']},
  {id:'mezzi',label:'Treno e bus',kmh:60,transit:['TRANSIT']},
  {id:'aereo',label:'Aereo',kmh:800,plane:true},
  {id:'barca',label:'Barca',kmh:25}
@@ -99,8 +99,10 @@ function draw(){
 }
 function syncCustom(){const u=[31536000,2592000,604800,86400,3600,60,1].find(u=>secs%u===0&&secs>=u)||1;$('unit').value=u;$('num').value=secs/u}
 $('num').oninput=$('unit').onchange=()=>{const n=+$('num').value;if(n>0){secs=Math.round(n*+$('unit').value);draw();go()}};
-$('acc').onchange=$('dep').onchange=()=>go();
-{const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());$('dep').value=d.toISOString().slice(0,16)}
+let depSet=false;
+$('acc').onchange=()=>go();$('dep').onchange=()=>{depSet=true;go()};
+const nowLocal=()=>{const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,16)};
+$('dep').value=nowLocal();
 map.on('click',e=>{point=e.latlng;go()});
 $('me').onclick=()=>{
   if(!navigator.geolocation){msg('Posizione non disponibile su questo dispositivo.');return}
@@ -183,6 +185,7 @@ async function transit(my){
   const T=secs/60;
   if(T<5){msg('Per il treno servono almeno 5 minuti.');return}
   msg('Cerco treni e coincidenze…');
+  if(!depSet)$('dep').value=nowLocal();
   const acc=$('acc').value,dep=new Date($('dep').value||Date.now());
   const ask=async max=>{
     const p=new URLSearchParams({one:point.lat.toFixed(6)+','+point.lng.toFixed(6),maxTravelTime:String(Math.round(max)),time:dep.toISOString(),
@@ -211,7 +214,8 @@ async function transit(my){
     pin(ll,`${esc(x.place.name)} · ${hm(x.duration)} · ${x.k-1} cambi`);n++;
   }
   if(!n){msg(`<b>${mode.label}, ${fmt(secs)}</b>: nessun treno utile a quell'ora. Prova a cambiare l'orario di partenza.`);return}
-  msg(`<b>${mode.label}, ${fmt(secs)}</b>: ${n} fermate raggiungibili con gli orari veri (tocca i puntini). Verde: senza treno. Arancio: a piedi dalla fermata.`+(capped?' Il servizio orari calcola al massimo 1 h 30: oltre non è incluso.':''));
+  const top=[...seen].slice(0,4).map(k=>esc(k.split('|')[0])).join(', ');
+  msg(`<b>${mode.label}, ${fmt(secs)}</b> (partenza ${esc($('dep').value.replace('T',' '))}): ${n} fermate raggiungibili, tra cui ${top} con gli orari veri (tocca i puntini). Verde: senza treno. Arancio: a piedi dalla fermata.`+(capped?' Il servizio orari calcola al massimo 1 h 30: oltre non è incluso.':''));
 }
 
 // Aereo: aeroporti e voli diretti da OpenFlights (dati del 2014), con tempi di imbarco
